@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#07080f" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="description" content="在零点之前，把这一年的光留给你。" />
+    <meta property="og:title" content="在零点之前" />
+    <meta property="og:description" content="把这一年的光，留给你。" />
+    <meta property="og:type" content="website" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>在零点之前</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="sky"></canvas>
+    <canvas id="fx"></canvas>
+    <canvas id="ink"></canvas>
+    <div class="vignette"></div>
+    <div id="bubbles" aria-hidden="true"></div>
+
+    <main id="app">
+      <header class="topbar">
+        <p class="brand">跨年夜</p>
+        <button id="sound" type="button" aria-pressed="false" aria-label="打开声音">
+          <svg class="icon icon-muted" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 10v4h3l4 3V7L7 10H4z" />
+            <path d="M16 10l4 4M20 10l-4 4" />
+          </svg>
+          <svg class="icon icon-on" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 10v4h3l4 3V7L7 10H4z" />
+            <path d="M16 9.2a3.6 3.6 0 0 1 0 5.6" />
+            <path d="M18.4 7a6.4 6.4 0 0 1 0 10" />
+          </svg>
+        </button>
+      </header>
+
+      <section class="hero">
+        <p class="kicker" id="kicker">距离 2027</p>
+        <div class="countdown" id="countdown">
+          <div class="days"><span id="days">–</span><small>天</small></div>
+          <div class="hms">
+            <span id="hours">00</span><i>:</i><span id="minutes">00</span><i>:</i><span id="seconds">00</span>
+          </div>
+        </div>
+        <h1 id="title">把这一年的光，留给你</h1>
+        <p class="whisper" id="whisper">点一下夜空，我放烟花给你看</p>
+        <p class="stat" id="stat" hidden></p>
+      </section>
+
+      <footer class="dock">
+        <button type="button" id="btn-heart">一颗心</button>
+        <button type="button" id="btn-letter">一封信</button>
+        <button type="button" id="btn-wish">许个愿</button>
+      </footer>
+    </main>
+
+    <section id="letter" class="sheet" hidden>
+      <div class="paper" role="dialog" aria-modal="true" aria-labelledby="letter-title">
+        <button class="close" type="button" data-close="letter">合上</button>
+        <p class="paper-kicker">只写给你</p>
+        <h2 id="letter-title">在零点之前</h2>
+        <div id="letter-body"></div>
+        <div class="signoff">
+          <div>
+            <p id="sign-to" class="sign-to"></p>
+            <p id="sign-from" class="hand"></p>
+            <p id="sign-end" class="together"></p>
+            <p class="date">写于跨年之前</p>
+          </div>
+          <div class="seal" aria-hidden="true">愿</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="wish" class="sheet" hidden>
+      <div class="card" role="dialog" aria-modal="true" aria-labelledby="wish-title">
+        <button class="close" type="button" data-close="wish">取消</button>
+        <h2 id="wish-title">把愿望放上天</h2>
+        <p class="muted">点一句现成的，或者自己写。灯会慢慢升上去。</p>
+        <div id="wish-presets" class="presets"></div>
+        <form id="wish-form">
+          <input id="wish-input" maxlength="24" placeholder="写一句想带去明年的话" autocomplete="off" aria-label="愿望" />
+          <button type="submit">放灯</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="rehearsal" hidden>
+      <div class="reh-top">
+        <p id="reh-kicker"></p>
+        <div id="reh-num" aria-live="polite"></div>
+      </div>
+      <div id="reh-sky" class="reh-sky" hidden></div>
+      <div id="reh-bottom" class="reh-bottom" hidden>
+        <div id="finale-names">
+          <p id="finale-her" class="finale-name"></p>
+          <p class="finale-amp">和</p>
+          <p id="finale-me" class="finale-name"></p>
+        </div>
+        <p id="reh-sub"></p>
+        <p id="reh-note"></p>
+      </div>
+    </section>
+
+    <noscript>
+      <p class="noscript">这一页需要开启 JavaScript，才能把夜空点亮。</p>
+    </noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
