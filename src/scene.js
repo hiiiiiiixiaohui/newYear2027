@@ -54,6 +54,7 @@ function sparkColor(p, alpha) {
 export function createScene(sky, fx, ink, hooks = {}) {
   const onExplode = hooks.onExplode || (() => {});
   const onLaunch = hooks.onLaunch || (() => {});
+  const onBloom = hooks.onBloom || (() => {});
   const sctx = sky.getContext("2d", { alpha: false });
   const fctx = fx.getContext("2d");
   const ictx = ink.getContext("2d");
@@ -68,6 +69,12 @@ export function createScene(sky, fx, ink, hooks = {}) {
   let buildings = [];
   let sparks = [];
   let rockets = [];
+  let shellSeq = 0;
+  let currentShell = 0;
+  let bloomLive = 0;
+  const shells = new Map();
+  const bloomQueue = [];
+  const BLOOM_LIVE_MAX = 12;
   let lanterns = [];
   let halo = null;
   let shoot = null;
@@ -216,7 +223,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
     return slice;
   }
 
-  function burst({ x, y, count, speed, jitter = 0.35, gravity, life, drag, palette, size, glow = false, trail = false, split = false }) {
+  function burst({ x, y, count, speed, jitter = 0.35, gravity, life, drag, palette, size, glow = false, trail = false, split = false, bloom = false, bloomR = 1.62 }) {
     const list = [];
     const n = Math.max(6, Math.floor(count * density()));
     for (let i = 0; i < n; i++) {
@@ -242,7 +249,9 @@ export function createScene(sky, fx, ink, hooks = {}) {
         }),
       );
     }
-    return pushSparks(list);
+    const placed = pushSparks(list);
+    if (bloom) noteBloom(placed, bloomR);
+    return placed;
   }
 
   function ring(x, y, palette, speed = 150, gravity = 14) {
@@ -308,7 +317,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
     ]);
   }
 
-  function spawnArc(x, y, count, { from, to, speed, gravity, life, drag, palette, size, trail }) {
+  function spawnArc(x, y, count, { from, to, speed, gravity, life, drag, palette, size, trail, bloom = false }) {
     const list = [];
     for (let i = 0; i < count; i++) {
       const angle = from + ((to - from) * i) / Math.max(1, count - 1);
@@ -328,7 +337,8 @@ export function createScene(sky, fx, ink, hooks = {}) {
         }),
       );
     }
-    pushSparks(list);
+    const placed = pushSparks(list);
+    if (bloom) noteBloom(placed, size);
   }
 
   function speedForReach(reach, drag, life) {
@@ -344,13 +354,93 @@ export function createScene(sky, fx, ink, hooks = {}) {
     sparks.splice(0, Math.min(overflow, sparks.length));
   }
 
+  function openShell(kind) {
+    const id = ++shellSeq;
+    currentShell = id;
+    shells.set(id, { left: kind === "prism" ? 8 : 5, voiced: false });
+    later(5600, () => shells.delete(id));
+  }
+
+  function noteBloom(list, minR) {
+    const shell = shells.get(currentShell);
+    if (!shell || !list || shell.left <= 0) return;
+    const big = [];
+    for (const p of list) {
+      if (p.r >= minR && !p.bloomShell && !p.split) big.push(p);
+    }
+    for (let i = big.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const swap = big[i];
+      big[i] = big[j];
+      big[j] = swap;
+    }
+    big.sort((a, b) => b.r - a.r);
+    const n = Math.min(shell.left, big.length);
+    for (let i = 0; i < n; i++) {
+      big[i].bloomShell = currentShell;
+      big[i].bloomAt = big[i].max * (0.3 + Math.random() * 0.18);
+      shell.left -= 1;
+    }
+  }
+
+  function makeBloomKids(p) {
+    const count = Math.max(10, Math.round(16 * density()));
+    const kids = [];
+    const spin = Math.random() * Math.PI * 2;
+    for (let i = 0; i < count; i++) {
+      const angle = spin + (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      const v = 86 + Math.random() * 40;
+      const span = 0.66 + Math.random() * 0.3;
+      const kid = {
+        x: p.x,
+        y: p.y,
+        vx: Math.cos(angle) * v + p.vx * 0.14,
+        vy: Math.sin(angle) * v + p.vy * 0.14,
+        g: 22,
+        drag: 1.95,
+        life: span,
+        r: 0.8 + Math.random() * 0.4,
+        color: p.color,
+        glow: true,
+        twinkle: Math.random() < 0.45,
+      };
+      if (p.hue != null) {
+        kid.hue = (p.hue + (Math.random() - 0.5) * 16 + 360) % 360;
+        kid.hueShift = 8;
+      }
+      kids.push(spark(kid));
+    }
+    return kids;
+  }
+
+  function flushBlooms() {
+    if (!bloomQueue.length) return;
+    const batch = bloomQueue.splice(0, bloomQueue.length);
+    const groups = batch.map((p) => ({ p, kids: makeBloomKids(p) }));
+    const children = [];
+    for (const group of groups) children.push(...group.kids);
+    makeRoom(Math.min(children.length, maxSparks()));
+    const placed = pushSparks(children);
+    if (!placed.length) return;
+    for (const group of groups) {
+      bloomLive++;
+      later(980, () => {
+        bloomLive = Math.max(0, bloomLive - 1);
+      });
+      group.p.life = Math.min(group.p.life, 0.06);
+      const shell = shells.get(group.p.bloomShell);
+      if (shell && !shell.voiced) {
+        shell.voiced = true;
+        onBloom();
+      }
+    }
+  }
+
   function prismShell(x, y, spec) {
     const drag = spec.drag;
     const life = spec.life;
-    const reachX = (w * EGG_SPAN * spec.scale) / 2;
-    const reachY = Math.max(y - h * 0.04, h * EGG_SPAN - y) * spec.scale;
-    const speedX = speedForReach(reachX, drag, life);
-    const speedY = speedForReach(reachY, drag, life);
+    const reach = Math.min(w, h) * (EGG_SPAN / 2) * spec.scale;
+    const speed = speedForReach(reach, drag, life);
     const jitter = spec.jitter ?? 0.06;
     const n = Math.max(8, Math.floor(spec.count * density()));
     const list = [];
@@ -362,8 +452,8 @@ export function createScene(sky, fx, ink, hooks = {}) {
         spark({
           x,
           y,
-          vx: Math.cos(angle) * speedX * j,
-          vy: Math.sin(angle) * speedY * j,
+          vx: Math.cos(angle) * speed * j,
+          vy: Math.sin(angle) * speed * j,
           g: spec.gravity,
           drag,
           life: life * (0.94 + Math.random() * 0.06),
@@ -377,7 +467,9 @@ export function createScene(sky, fx, ink, hooks = {}) {
         }),
       );
     }
-    return pushSparks(list);
+    const placed = pushSparks(list);
+    if (spec.bloomR) noteBloom(placed, spec.bloomR);
+    return placed;
   }
 
   function prism(x, y) {
@@ -389,7 +481,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
     prismShell(x, y, { count: 120, scale: 1, drag, life, size: 2.05, spin, glow: true, gravity: 8, jitter: 0.03 });
     prismShell(x, y, { count: 84, scale: 0.68, drag: 3.4, life: 1.45, size: 1.65, spin: spin + 20, glow: false, gravity: 10, jitter: 0.08, hueShift: 16 });
     prismShell(x, y, { count: 130, scale: 0.4, drag: 2.2, life: 1.35, size: 1.55, spin: spin + 8, glow: true, gravity: 14, jitter: 0.35, hueShift: 24 });
-    prismShell(x, y, { count: 16, scale: 1, drag, life, size: 3.25, spin: spin + 11, glow: true, trail: true, gravity: 6, jitter: 0.02, hueShift: 14 });
+    prismShell(x, y, { count: 16, scale: 1, drag, life, size: 3.25, spin: spin + 11, glow: true, trail: true, gravity: 6, jitter: 0.02, hueShift: 14, bloomR: 2.5 });
     pushSparks([
       spark({
         x,
@@ -412,13 +504,13 @@ export function createScene(sky, fx, ink, hooks = {}) {
 
   const patterns = {
     peony(x, y, palette) {
-      burst({ x, y, count: 90, speed: 170, jitter: 0.45, gravity: 36, life: 1.15, drag: 1.3, palette, size: 1.8 });
+      burst({ x, y, count: 90, speed: 170, jitter: 0.45, gravity: 36, life: 1.15, drag: 1.3, palette, size: 1.8, bloom: true, bloomR: 1.9 });
     },
     chrys(x, y, palette) {
-      burst({ x, y, count: 110, speed: 210, jitter: 0.25, gravity: 22, life: 1.35, drag: 0.55, palette, size: 1.25, trail: true });
+      burst({ x, y, count: 110, speed: 210, jitter: 0.25, gravity: 22, life: 1.35, drag: 0.55, palette, size: 1.25, trail: true, bloom: true, bloomR: 1.58 });
     },
     dahlia(x, y, palette) {
-      burst({ x, y, count: 26, speed: 240, jitter: 0.15, gravity: 28, life: 1.45, drag: 0.4, palette, size: 3.1, glow: true });
+      burst({ x, y, count: 26, speed: 240, jitter: 0.15, gravity: 28, life: 1.45, drag: 0.4, palette, size: 3.1, glow: true, bloom: true, bloomR: 2.45 });
     },
     willow(x, y) {
       burst({ x, y, count: 70, speed: 80, jitter: 0.45, gravity: 70, life: 2.5, drag: 0.25, palette: GOLD, size: 1.45, trail: true });
@@ -430,7 +522,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
       burst({ x, y, count: 140, speed: 60, jitter: 0.5, gravity: 28, life: 3.1, drag: 0.45, palette: GOLD, size: 1.15, trail: true, glow: true });
     },
     brocade(x, y, palette) {
-      burst({ x, y, count: 100, speed: 130, jitter: 0.35, gravity: 34, life: 2.2, drag: 0.4, palette, size: 1.35, trail: true, glow: true });
+      burst({ x, y, count: 100, speed: 130, jitter: 0.35, gravity: 34, life: 2.2, drag: 0.4, palette, size: 1.35, trail: true, glow: true, bloom: true, bloomR: 1.68 });
     },
     horsetail(x, y) {
       burst({ x, y, count: 80, speed: 36, jitter: 0.8, gravity: 110, life: 2.4, drag: 0.2, palette: GOLD, size: 1.3, trail: true });
@@ -453,7 +545,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
       burst({ x, y, count: 18, speed: 320, jitter: 0.05, gravity: 8, life: 0.72, drag: 0.15, palette, size: 1.5, trail: true });
     },
     crown(x, y, palette) {
-      spawnArc(x, y, 36, { from: -Math.PI, to: 0, speed: 150, gravity: 90, life: 2, drag: 0.35, palette, size: 1.6, trail: true });
+      spawnArc(x, y, 36, { from: -Math.PI, to: 0, speed: 150, gravity: 90, life: 2, drag: 0.35, palette, size: 1.6, trail: true, bloom: true });
     },
     coconut(x, y) {
       spawnArc(x, y, 6, { from: -Math.PI * 0.85, to: -Math.PI * 0.15, speed: 70, gravity: 140, life: 2.2, drag: 0.2, palette: ["255,244,220", "232,196,122"], size: 2.8, trail: true });
@@ -479,12 +571,14 @@ export function createScene(sky, fx, ink, hooks = {}) {
   const LOVE = ["heart", "doubleHeart", "heartRing"];
 
   function explode(r) {
+    openShell(r.kind);
+    if (r.finale && r.kind !== "prism") makeRoom(Math.floor(180 * density()));
     if (r.kind === "prism") prism(r.x, r.y);
     else (patterns[r.kind] || patterns.peony)(r.x, r.y, r.palette);
     onExplode({ kind: r.kind });
   }
 
-  function launch(x, y, kind, user = false) {
+  function launch(x, y, kind, user = false, finaleShot = false) {
     let tx = Math.min(w - 18, Math.max(18, x));
     let ty = y > h * 0.62 ? h * (0.24 + Math.random() * 0.22) : Math.max(36, Math.min(y, h - 70));
     let picked = kind;
@@ -502,6 +596,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
       kind: picked,
       age: 0,
       user,
+      finale: finaleShot,
       palette: pick(PALETTES),
     });
     onLaunch({ user });
@@ -566,6 +661,50 @@ export function createScene(sky, fx, ink, hooks = {}) {
     });
   }
 
+  function finale() {
+    const spare = quiet || tightDevice();
+    const shots = [];
+    const columns = spare ? [0.14, 0.38, 0.62, 0.86] : [0.08, 0.2, 0.32, 0.44, 0.56, 0.68, 0.8, 0.92];
+    const opening = ["peony", "chrys", "ring", "dahlia", "chrys", "brocade", "ring", "peony"];
+    columns.forEach((x, i) => {
+      shots.push({ at: i * (spare ? 160 : 70), x, y: i % 2 ? 0.28 : 0.14, kind: opening[i % opening.length] });
+    });
+    if (!spare) {
+      [0.16, 0.34, 0.5, 0.66, 0.84].forEach((x, i) => {
+        shots.push({ at: 420 + i * 90, x, y: 0.22, kind: i % 2 ? "ring" : "pistil" });
+      });
+    }
+    shots.push({ at: spare ? 1200 : 1680, x: 0.5, y: 0.2, kind: "prism" });
+    const crown = spare
+      ? [
+          [2600, 0.18, 0.32, "willow"],
+          [2850, 0.82, 0.32, "crown"],
+          [3100, 0.5, 0.24, "heart"],
+        ]
+      : [
+          [3200, 0.14, 0.32, "willow"],
+          [3380, 0.86, 0.32, "crown"],
+          [3560, 0.28, 0.16, "brocade"],
+          [3740, 0.72, 0.16, "kamuro"],
+          [3980, 0.5, 0.26, "heart"],
+        ];
+    for (const [at, x, y, kind] of crown) shots.push({ at, x, y, kind });
+    const tailCount = spare ? 3 : 5;
+    const tailStart = spare ? 4200 : 5000;
+    const tailGap = spare ? 700 : 520;
+    for (let i = 0; i < tailCount; i++) {
+      shots.push({
+        at: tailStart + i * tailGap,
+        x: i % 2 ? 0.88 : 0.12,
+        y: 0.16 + (i % 3) * 0.05,
+        kind: i % 2 ? "ring" : "peony",
+      });
+    }
+    for (const shot of shots) {
+      later(shot.at, () => launch(w * shot.x, h * shot.y, shot.kind, false, true));
+    }
+  }
+
   function addLantern(text) {
     const value = text.trim().slice(0, 24);
     if (!value) return;
@@ -625,6 +764,14 @@ export function createScene(sky, fx, ink, hooks = {}) {
             glow: true,
           }),
         );
+      }
+    }
+    if (p.bloomShell && !p.didBloom && p.life <= p.bloomAt) {
+      if (bloomLive + bloomQueue.length >= BLOOM_LIVE_MAX) {
+        if (p.life < 0.22) p.didBloom = true;
+      } else {
+        p.didBloom = true;
+        bloomQueue.push(p);
       }
     }
     return p.life > 0;
@@ -722,6 +869,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
         sparks.pop();
       }
     }
+    flushBlooms();
 
     for (const mote of dust) {
       mote.y += mote.s * dt;
@@ -985,6 +1133,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
     moveHalo,
     clearCelebrate,
     barrage,
+    finale,
     addLantern,
     setAutoplay(value) {
       autoplay = value && !quiet;

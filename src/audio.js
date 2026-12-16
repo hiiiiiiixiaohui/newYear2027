@@ -85,8 +85,17 @@ export function createAudio() {
       compressor.connect(clip.input);
       clip.output.connect(ctx.destination);
     }
-    if (ctx.state === "suspended") ctx.resume();
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
     return ctx;
+  }
+
+  function resume() {
+    if (!ctx && !enabled) return;
+    try {
+      ensure();
+    } catch {
+      /* AudioContext 不可用时不要打断点击 */
+    }
   }
 
   function loadAll() {
@@ -200,6 +209,7 @@ export function createAudio() {
       }
       return enabled;
     },
+    resume,
     launch() {
       safe(() => {
         const rate = 0.96 + Math.random() * 0.08;
@@ -225,6 +235,12 @@ export function createAudio() {
     tick() {
       safe(() => {
         play(CLIPS.sharp[0], 0, { duration: 0.12, gain: 0.2 });
+      });
+    },
+    afterBurst() {
+      safe(() => {
+        const rate = 1.06 + Math.random() * 0.1;
+        play(pick(CLIPS.sharp), 0, { rate, gain: 0.26, duration: 0.58 });
       });
     },
   };

@@ -44,6 +44,9 @@ const scene = createScene(sky, fx, ink, {
   onExplode({ kind }) {
     audio.burst(kind);
   },
+  onBloom() {
+    audio.afterBurst();
+  },
 });
 
 scene.setQuiet(reduce);
@@ -58,6 +61,7 @@ let clockMode = "count";
 let showRunning = false;
 let focused = false;
 let celebrated = false;
+let finaleTimer = 0;
 let lastSecond = null;
 let lastFocus = null;
 
@@ -188,13 +192,13 @@ function arrive() {
 function renderClock() {
   const diff = target - Date.now();
   if (diff <= 0) {
-    if (focused) endFocus();
     arrive();
     if (!celebrated && -diff < AFTERGLOW_MS) {
       celebrated = true;
       celebrate();
-    } else {
+    } else if (!finaleTimer) {
       celebrated = true;
+      if (focused) endFocus();
     }
     return;
   }
@@ -457,6 +461,28 @@ function showBeat(text, phrase) {
   if (!reduce) rehNum.classList.add("tick");
 }
 
+function focusShots(sec) {
+  const left = sec % 2 === 0;
+  const edge = left ? 0.1 : 0.9;
+  const far = left ? 0.9 : 0.1;
+  if (reduce) {
+    if (sec === 30 || sec === 10 || sec === 3) return [{ x: edge, y: 0.16, kind: "peony" }];
+    return [];
+  }
+  if (sec > 20) {
+    if (sec % 10 !== 0) return [];
+    return [{ x: edge, y: 0.15, kind: "peony" }];
+  }
+  if (sec > 10) {
+    if (sec % 4 !== 0) return [];
+    return [{ x: edge, y: 0.16, kind: "ring" }];
+  }
+  const kind = sec % 2 === 0 ? "peony" : "ring";
+  const shots = [{ x: edge, y: 0.13, kind }];
+  if (sec <= 4) shots.push({ x: far, y: 0.2, kind: kind === "peony" ? "ring" : "peony" });
+  return shots;
+}
+
 function beginFocus(diff) {
   const sec = Math.max(1, Math.ceil(diff / 1000));
   if (!focused) {
@@ -469,7 +495,8 @@ function beginFocus(diff) {
     }
     document.body.classList.add("is-show");
     rehearsal.hidden = false;
-    rehearsal.classList.remove("is-finale");
+    rehearsal.classList.remove("is-finale", "is-rush");
+    rehNum.hidden = false;
     rehSky.hidden = true;
     rehBottom.hidden = true;
     rehKicker.textContent = "就这一分钟";
@@ -477,11 +504,13 @@ function beginFocus(diff) {
   }
   if (sec === lastSecond) return;
   lastSecond = sec;
+  rehKicker.textContent = sec <= 10 ? "最后十秒" : "就这一分钟";
+  rehearsal.classList.toggle("is-rush", sec <= 10);
   showBeat(String(sec), false);
   if (sec <= 10 || sec % 10 === 0) audio.tick();
-  if (sec % 5 === 0) {
-    const spot = skyRatio(sec % 10 === 0 ? 0.18 : 0.82, 0.3);
-    scene.launch(spot.x, spot.y, sec % 10 === 0 ? "chrys" : "peony", false);
+  for (const shot of focusShots(sec)) {
+    const spot = skyRatio(shot.x, shot.y);
+    scene.launch(spot.x, spot.y, shot.kind, false);
   }
 }
 
@@ -491,6 +520,8 @@ function endFocus() {
   showRunning = false;
   document.body.classList.remove("is-show");
   rehearsal.hidden = true;
+  rehearsal.classList.remove("is-finale", "is-rush");
+  rehNum.hidden = false;
   scene.clearQueue();
   scene.setAutoplay(!reduce);
 }
@@ -512,6 +543,28 @@ function spawnBubbles(lines) {
   }
 }
 
+function showFinale(who) {
+  focused = true;
+  showRunning = true;
+  document.body.classList.add("is-show");
+  rehearsal.hidden = false;
+  rehearsal.classList.add("is-finale");
+  rehearsal.classList.remove("is-rush");
+  rehNum.hidden = true;
+  rehSky.hidden = false;
+  rehBottom.hidden = false;
+  rehKicker.textContent = "新年快乐";
+  document.querySelector("#finale-her").textContent = who.herText;
+  document.querySelector("#finale-me").textContent = who.meText;
+  document.querySelector("#reh-sub").textContent = "这一秒，有你";
+  document.querySelector("#reh-note").textContent = newYear.label;
+}
+
+function finishFinale() {
+  finaleTimer = 0;
+  if (focused) endFocus();
+}
+
 function celebrate() {
   const who = activeNames();
   const lines = [
@@ -520,11 +573,13 @@ function celebrate() {
     who.her ? `${who.her}，新年快乐` : "这一秒，有你",
     who.me && who.her ? `${who.me} 与 ${who.her}` : "想和你一起",
   ];
-  const mid = skyRatio(0.5, 0.34);
-  scene.heartAt(mid.x, mid.y);
-  scene.barrage();
+  window.clearTimeout(finaleTimer);
+  finaleTimer = window.setTimeout(finishFinale, 11_500);
+  showFinale(who);
+  scene.setAutoplay(false);
+  scene.clearQueue();
+  scene.finale();
   spawnBubbles(lines);
-  window.setTimeout(() => scene.barrage(), 1800);
 }
 
 const presses = new Map();
