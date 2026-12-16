@@ -1,6 +1,17 @@
 import "./style.css";
 import { createAudio } from "./audio.js";
 import { celebrationLines, letter, names, newYear, whispers, wishes } from "./config.js";
+import {
+  absoluteUrl,
+  clientId,
+  compressImage,
+  connectLive,
+  createLetter,
+  getLetter,
+  rememberLetterKey,
+  savedLetterKey,
+  sendWish,
+} from "./api.js";
 import { createScene } from "./scene.js";
 
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -96,6 +107,8 @@ function arrive() {
   kicker.textContent = "新年快乐";
   countdown.innerHTML = '<p class="arrived">这一秒，我们到了</p>';
   title.textContent = "2027，从有你开始";
+  whisper.style.opacity = "1";
+  whisper.textContent = "烟花会灭。我的喜欢不会。";
 }
 
 function renderClock() {
@@ -128,7 +141,7 @@ function scheduleClock() {
 
 function rotateWhisper() {
   window.setInterval(() => {
-    if (showRunning) return;
+    if (showRunning || clockMode === "arrived") return;
     const next = () => {
       whisperIndex = (whisperIndex + 1) % whispers.length;
       whisper.textContent = whispers[whisperIndex];
@@ -143,17 +156,114 @@ function rotateWhisper() {
   }, 4800);
 }
 
+let currentLetter = null;
+let draftImage = "";
+let liveSocket = null;
+let liveKey = "";
+const seenWishes = new Set();
+
+function activeNames() {
+  const base = names();
+  if (!currentLetter) return base;
+  const me = (currentLetter.from || "").trim();
+  const her = (currentLetter.to || "").trim();
+  return {
+    ...base,
+    me,
+    her,
+    meText: me || base.meText,
+    herText: her || base.herText,
+    toLine: her ? `写给 ${her}` : base.toLine,
+    fromLine: me || base.fromLine,
+    endLine: me && her ? `${me} 与 ${her} · ${newYear.label}` : base.endLine,
+  };
+}
+
 function renderLetter() {
-  const who = names();
+  const who = activeNames();
   const body = document.querySelector("#letter-body");
   body.replaceChildren();
-  for (const text of letter.before) body.append(paragraph(text));
-  for (const text of letter.vows) body.append(paragraph(text, "vow"));
-  for (const text of letter.after) body.append(paragraph(text));
-  document.querySelector("#letter-title").textContent = letter.title;
+  const source = currentLetter
+    ? currentLetter.body.split(/\n+/).map((line) => line.trim()).filter(Boolean)
+    : [];
+  for (const text of source) body.append(paragraph(text));
+  document.querySelector("#letter-title").textContent = currentLetter?.title || letter.title;
   document.querySelector("#sign-to").textContent = who.toLine;
   document.querySelector("#sign-from").textContent = who.fromLine;
   document.querySelector("#sign-end").textContent = who.endLine;
+}
+
+function showLocks() {
+  document.querySelector("#btn-lock").hidden = false;
+  document.querySelector("#btn-unlock").hidden = false;
+  document.querySelector("#btn-letter").hidden = true;
+  document.querySelector("#btn-home").hidden = true;
+}
+
+function showLetterButton() {
+  document.querySelector("#btn-lock").hidden = true;
+  document.querySelector("#btn-unlock").hidden = true;
+  document.querySelector("#btn-letter").hidden = false;
+  document.querySelector("#btn-home").hidden = false;
+}
+
+function leaveLetter() {
+  currentLetter = null;
+  liveKey = "";
+  if (liveSocket) {
+    liveSocket.onclose = null;
+    liveSocket.close();
+    liveSocket = null;
+  }
+  scene.setPhoto("");
+  if (!letterSheet.hidden) closeSheet(letterSheet);
+  renderLetter();
+  showLocks();
+}
+
+function applyLetter(data) {
+  currentLetter = data;
+  liveKey = data.key;
+  renderLetter();
+  scene.setPhoto(absoluteUrl(data.imageUrl));
+  showLetterButton();
+}
+
+function showFormError(id, message) {
+  const el = document.querySelector(id);
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function openLetterWithKey(key, { silent = false } = {}) {
+  const normalized = key.trim().toLowerCase();
+  if (!/^[a-f0-9]{32}$/.test(normalized)) {
+    throw new Error("密钥不像是完整的");
+  }
+  const reading = document.querySelector("#reading");
+  const started = performance.now();
+  if (!silent) {
+    reading.hidden = false;
+    const bar = reading.querySelector(".reading-bar");
+    bar.style.animation = "none";
+    void bar.offsetWidth;
+    bar.style.animation = "";
+  }
+  try {
+    const data = await getLetter(normalized);
+    if (!silent) await sleep(Math.max(0, 1400 - (performance.now() - started)));
+    applyLetter(data);
+    rememberLetterKey(normalized);
+    connectRoom(normalized);
+    for (const wish of data.wishes || []) receiveWish(wish, true);
+    return data;
+  } finally {
+    reading.hidden = true;
+  }
 }
 
 function paragraph(text, className) {
@@ -191,6 +301,46 @@ function releaseWish(text) {
   closeSheet(wishSheet);
   whisper.style.opacity = "1";
   whisper.textContent = "上去了。看着它。";
+  if (!liveKey) return;
+  sendWish(liveKey, text).catch(() => {
+    whisper.textContent = "这句话先留在你这边，房间暂时没连上。";
+  });
+}
+
+function floatRemoteWish(text) {
+  scene.addLantern(text);
+}
+
+function receiveWish(wish, history = false) {
+  if (!wish?.id || seenWishes.has(wish.id)) return;
+  seenWishes.add(wish.id);
+  if (wish.clientId === clientId()) return;
+  if (history) return;
+  floatRemoteWish(wish.text);
+}
+
+let liveGeneration = 0;
+
+function connectRoom(key) {
+  const generation = ++liveGeneration;
+  if (liveSocket) {
+    liveSocket.onclose = null;
+    liveSocket.close();
+    liveSocket = null;
+  }
+  connectLive(key, receiveWish).then((socket) => {
+    if (!socket || liveKey !== key || generation !== liveGeneration) {
+      socket?.close();
+      return;
+    }
+    liveSocket = socket;
+    socket.onclose = () => {
+      if (liveKey !== key) return;
+      window.setTimeout(() => {
+        if (liveKey === key) connectRoom(key);
+      }, 2000);
+    };
+  });
 }
 
 function showBeat(text, phrase) {
@@ -208,8 +358,10 @@ function beginFocus(diff) {
     focused = true;
     showRunning = true;
     lastSecond = null;
-    if (!letterSheet.hidden) closeSheet(letterSheet);
-    if (!wishSheet.hidden) closeSheet(wishSheet);
+    for (const id of ["letter", "wish", "compose", "unlock"]) {
+      const sheet = document.querySelector(`#${id}`);
+      if (sheet && !sheet.hidden) closeSheet(sheet);
+    }
     document.body.classList.add("is-show");
     rehearsal.hidden = false;
     rehearsal.classList.remove("is-finale");
@@ -256,7 +408,7 @@ function spawnBubbles(lines) {
 }
 
 function celebrate() {
-  const who = names();
+  const who = activeNames();
   const lines = [
     ...celebrationLines,
     ...wishes,
@@ -295,7 +447,10 @@ document.querySelector("#btn-heart").addEventListener("click", () => {
   bump();
 });
 
-document.querySelector("#btn-letter").addEventListener("click", () => openSheet(letterSheet));
+document.querySelector("#btn-letter").addEventListener("click", () => {
+  if (!currentLetter) return;
+  openSheet(letterSheet);
+});
 document.querySelector("#btn-wish").addEventListener("click", () => {
   openSheet(wishSheet);
   document.querySelector("#wish-input").focus();
@@ -307,7 +462,7 @@ for (const button of document.querySelectorAll("[data-close]")) {
   });
 }
 
-for (const sheet of [letterSheet, wishSheet]) {
+for (const sheet of [letterSheet, wishSheet, document.querySelector("#compose"), document.querySelector("#unlock")]) {
   sheet.addEventListener("click", (event) => {
     if (event.target === sheet) closeSheet(sheet);
   });
@@ -332,6 +487,8 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!letterSheet.hidden) closeSheet(letterSheet);
     else if (!wishSheet.hidden) closeSheet(wishSheet);
+    else if (!document.querySelector("#compose").hidden) closeSheet(document.querySelector("#compose"));
+    else if (!document.querySelector("#unlock").hidden) closeSheet(document.querySelector("#unlock"));
     return;
   }
   if (event.key !== " " || event.repeat) return;
@@ -347,6 +504,103 @@ window.addEventListener("resize", () => {
 });
 window.visualViewport?.addEventListener("resize", setViewport);
 
+function resetComposeForm() {
+  draftImage = "";
+  document.querySelector("#compose-form").reset();
+  const preview = document.querySelector("#compose-preview");
+  preview.removeAttribute("src");
+  preview.classList.remove("is-on");
+  showFormError("#compose-error", "");
+  document.querySelector("#copy-key").textContent = "复制密钥";
+}
+
+document.querySelector("#btn-lock").addEventListener("click", () => {
+  document.querySelector("#compose-done").hidden = true;
+  document.querySelector("#compose-form").hidden = false;
+  showFormError("#compose-error", "");
+  openSheet(document.querySelector("#compose"));
+});
+
+document.querySelector("#btn-unlock").addEventListener("click", () => {
+  showFormError("#unlock-error", "");
+  const input = document.querySelector("#unlock-key");
+  input.value = savedLetterKey();
+  openSheet(document.querySelector("#unlock"));
+  input.focus();
+  input.select();
+});
+
+document.querySelector("#btn-home").addEventListener("click", leaveLetter);
+
+document.querySelector("#compose-image").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  const preview = document.querySelector("#compose-preview");
+  draftImage = "";
+  preview.classList.remove("is-on");
+  if (!file) return;
+  try {
+    draftImage = await compressImage(file);
+    preview.src = draftImage;
+    preview.classList.add("is-on");
+    showFormError("#compose-error", "");
+  } catch (error) {
+    showFormError("#compose-error", error.message);
+  }
+});
+
+document.querySelector("#compose-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  showFormError("#compose-error", "");
+  try {
+    const data = await createLetter({
+      title: document.querySelector("#compose-heading").value,
+      body: document.querySelector("#compose-body").value,
+      from: document.querySelector("#compose-from").value,
+      to: document.querySelector("#compose-to").value,
+      image: draftImage,
+    });
+    applyLetter(data);
+    rememberLetterKey(data.key);
+    connectRoom(data.key);
+    document.querySelector("#compose-key").textContent = data.key;
+    resetComposeForm();
+    document.querySelector("#compose-form").hidden = true;
+    document.querySelector("#compose-done").hidden = false;
+  } catch (error) {
+    showFormError("#compose-error", error.message || "没有保存成功");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector("#copy-key").addEventListener("click", async () => {
+  const key = document.querySelector("#compose-key").textContent;
+  const button = document.querySelector("#copy-key");
+  try {
+    await navigator.clipboard.writeText(key);
+    button.textContent = "已复制";
+  } catch {
+    button.textContent = "请手动复制";
+  }
+});
+
+document.querySelector("#unlock-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showFormError("#unlock-error", "");
+  const key = document.querySelector("#unlock-key").value;
+  const sheet = document.querySelector("#unlock");
+  closeSheet(sheet);
+  try {
+    await openLetterWithKey(key);
+  } catch (error) {
+    sheet.hidden = false;
+    showFormError("#unlock-error", error.message || "没有打开");
+  }
+});
+
+showLocks();
 renderLetter();
 renderWishes();
 renderStat();

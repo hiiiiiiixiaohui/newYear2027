@@ -53,7 +53,25 @@
 
       <footer class="dock">
         <button type="button" id="btn-heart">一颗心</button>
-        <button type="button" id="btn-letter">一封信</button>
+        <button type="button" id="btn-lock" class="icon-btn" aria-label="写一封信">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="9" rx="2" />
+            <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+          </svg>
+        </button>
+        <button type="button" id="btn-unlock" class="icon-btn" aria-label="用密钥打开">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="9" rx="2" />
+            <path d="M8 11V8a4 4 0 0 1 7.4-2" />
+          </svg>
+        </button>
+        <button type="button" id="btn-letter" class="is-live" hidden>一封信</button>
+        <button type="button" id="btn-home" class="icon-btn" hidden aria-label="回到首页">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 11.2 12 4l8 7.2" />
+            <path d="M7 10.5V20h10v-9.5" />
+          </svg>
+        </button>
         <button type="button" id="btn-wish">许个愿</button>
       </footer>
     </main>
@@ -76,11 +94,54 @@
       </div>
     </section>
 
+    <section id="compose" class="sheet" hidden>
+      <div class="card compose" role="dialog" aria-modal="true" aria-labelledby="compose-title">
+        <button class="close" type="button" data-close="compose">取消</button>
+        <h2 id="compose-title">写下这封信</h2>
+        <p class="muted">正文和背景图会收成一把密钥。只有拿着密钥的人，才能打开。</p>
+        <form id="compose-form" autocomplete="off">
+          <label>标题<input id="compose-heading" maxlength="40" value="在零点之前" /></label>
+          <label>写给<input id="compose-to" maxlength="20" placeholder="她的名字" /></label>
+          <label>落款<input id="compose-from" maxlength="20" placeholder="你的名字" /></label>
+          <label>信<textarea id="compose-body" maxlength="4000" placeholder="想对她说的话"></textarea></label>
+          <label class="file-label">背景图<input id="compose-image" type="file" accept="image/*" /></label>
+          <img id="compose-preview" class="photo-preview" alt="" />
+          <p id="compose-error" class="form-error" hidden></p>
+          <button type="submit">生成密钥</button>
+        </form>
+        <div id="compose-done" hidden>
+          <p class="muted">密钥已经生成。复制给她，她用开锁的那一枚打开。</p>
+          <p id="compose-key" class="secret-key"></p>
+          <button type="button" id="copy-key">复制密钥</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="unlock" class="sheet" hidden>
+      <div class="card" role="dialog" aria-modal="true" aria-labelledby="unlock-title">
+        <button class="close" type="button" data-close="unlock">取消</button>
+        <h2 id="unlock-title">打开一封信</h2>
+        <p class="muted">贴上密钥。对上之后，信和背景会回到这片夜空里。</p>
+        <form id="unlock-form">
+          <input id="unlock-key" maxlength="64" placeholder="密钥" autocomplete="off" spellcheck="false" aria-label="密钥" />
+          <p id="unlock-error" class="form-error" hidden></p>
+          <button type="submit">打开</button>
+        </form>
+      </div>
+    </section>
+
+    <div id="reading" hidden>
+      <div class="reading-card">
+        <p>正在拆开这封信</p>
+        <div class="reading-track"><div class="reading-bar"></div></div>
+      </div>
+    </div>
+
     <section id="wish" class="sheet" hidden>
       <div class="card" role="dialog" aria-modal="true" aria-labelledby="wish-title">
         <button class="close" type="button" data-close="wish">取消</button>
         <h2 id="wish-title">把愿望放上天</h2>
-        <p class="muted">点一句现成的，或者自己写。灯会慢慢升上去。</p>
+        <p class="muted">点一句现成的，或者自己写。同一把密钥里的人，会同时看见这盏灯。</p>
         <div id="wish-presets" class="presets"></div>
         <form id="wish-form">
           <input id="wish-input" maxlength="24" placeholder="写一句想带去明年的话" autocomplete="off" aria-label="愿望" />

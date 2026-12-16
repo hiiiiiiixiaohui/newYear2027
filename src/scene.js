@@ -32,6 +32,8 @@ export function createScene(sky, fx, ink, hooks = {}) {
   let halo = null;
   let shoot = null;
   let shootCooldown = 2.5;
+  let photo = null;
+  let photoSrc = "";
   const queue = [];
   let raf = 0;
   let last = performance.now();
@@ -468,17 +470,31 @@ export function createScene(sky, fx, ink, hooks = {}) {
   }
 
   function drawSky(time) {
-    const g = sctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, "#050712");
-    g.addColorStop(0.45, "#14182e");
-    g.addColorStop(0.74, "#2c1c24");
-    g.addColorStop(1, "#100e10");
-    sctx.fillStyle = g;
-    sctx.fillRect(0, 0, w, h);
+    if (photo) {
+      const scale = Math.max(w / photo.width, h / photo.height);
+      const dw = photo.width * scale;
+      const dh = photo.height * scale;
+      sctx.drawImage(photo, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      const veil = sctx.createLinearGradient(0, 0, 0, h);
+      veil.addColorStop(0, "rgba(5,7,18,0.45)");
+      veil.addColorStop(0.42, "rgba(5,7,18,0.3)");
+      veil.addColorStop(1, "rgba(5,7,18,0.78)");
+      sctx.fillStyle = veil;
+      sctx.fillRect(0, 0, w, h);
+    } else {
+      const g = sctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#050712");
+      g.addColorStop(0.45, "#14182e");
+      g.addColorStop(0.74, "#2c1c24");
+      g.addColorStop(1, "#100e10");
+      sctx.fillStyle = g;
+      sctx.fillRect(0, 0, w, h);
+    }
 
+    const starDim = photo ? 0.35 : 1;
     for (const star of stars) {
       const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * star.tw + star.phase));
-      sctx.globalAlpha = star.a * tw;
+      sctx.globalAlpha = star.a * tw * starDim;
       sctx.fillStyle = "#f7f3ea";
       sctx.beginPath();
       sctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
@@ -521,7 +537,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
     sctx.fillStyle = glow;
     sctx.fillRect(0, 0, w, h);
 
-    for (const b of buildings) {
+    if (!photo) for (const b of buildings) {
       sctx.fillStyle = "#080a10";
       sctx.fillRect(b.x, h - b.bh, b.bw, b.bh + 8);
       for (const win of b.win) {
@@ -663,6 +679,20 @@ export function createScene(sky, fx, ink, hooks = {}) {
     },
     clearQueue() {
       queue.length = 0;
+    },
+    setPhoto(src) {
+      if (!src) {
+        photo = null;
+        photoSrc = "";
+        return;
+      }
+      if (src === photoSrc && photo) return;
+      photoSrc = src;
+      const img = new Image();
+      img.onload = () => {
+        if (photoSrc === src) photo = img;
+      };
+      img.src = src;
     },
   };
 }
