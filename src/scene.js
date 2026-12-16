@@ -6,9 +6,49 @@ const PALETTES = [
 ];
 const GOLD = ["255,236,190", "255,214,140", "255,186,96"];
 const HEART = ["255,186,204", "255,214,222", "255,228,196", "255,255,250"];
+const EGG_CHANCE = 1 / 15;
+const EGG_SPAN = 0.9;
 
 function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
+}
+
+function rgbFromHue(hue, sat, lit) {
+  const h = ((hue % 360) + 360) % 360;
+  const s = sat / 100;
+  const l = lit / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = h / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hp < 1) {
+    r = c;
+    g = x;
+  } else if (hp < 2) {
+    r = x;
+    g = c;
+  } else if (hp < 3) {
+    g = c;
+    b = x;
+  } else if (hp < 4) {
+    g = x;
+    b = c;
+  } else if (hp < 5) {
+    r = x;
+    b = c;
+  } else {
+    r = c;
+    b = x;
+  }
+  const m = l - c / 2;
+  return `${Math.round((r + m) * 255)},${Math.round((g + m) * 255)},${Math.round((b + m) * 255)}`;
+}
+
+function sparkColor(p, alpha) {
+  if (p.hue == null) return p.color;
+  return rgbFromHue(p.hue + (1 - alpha) * (p.hueShift || 0), 86, 58 + 20 * alpha);
 }
 
 export function createScene(sky, fx, ink, hooks = {}) {
@@ -291,6 +331,85 @@ export function createScene(sky, fx, ink, hooks = {}) {
     pushSparks(list);
   }
 
+  function speedForReach(reach, drag, life) {
+    const decay = 1 - Math.exp(-drag * life);
+    if (decay < 0.05) return reach / Math.max(life, 0.05);
+    return (reach * drag) / decay;
+  }
+
+  function makeRoom(need) {
+    const overflow = sparks.length + need - maxSparks();
+    if (overflow <= 0) return;
+    sparks.sort((a, b) => a.life - b.life);
+    sparks.splice(0, Math.min(overflow, sparks.length));
+  }
+
+  function prismShell(x, y, spec) {
+    const drag = spec.drag;
+    const life = spec.life;
+    const reachX = (w * EGG_SPAN * spec.scale) / 2;
+    const reachY = Math.max(y - h * 0.04, h * EGG_SPAN - y) * spec.scale;
+    const speedX = speedForReach(reachX, drag, life);
+    const speedY = speedForReach(reachY, drag, life);
+    const jitter = spec.jitter ?? 0.06;
+    const n = Math.max(8, Math.floor(spec.count * density()));
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const angle = (i / n) * Math.PI * 2;
+      const j = 1 - jitter + Math.random() * jitter * 2;
+      const hue = (spec.spin + (i / n) * 360) % 360;
+      list.push(
+        spark({
+          x,
+          y,
+          vx: Math.cos(angle) * speedX * j,
+          vy: Math.sin(angle) * speedY * j,
+          g: spec.gravity,
+          drag,
+          life: life * (0.94 + Math.random() * 0.06),
+          r: spec.size * (0.82 + Math.random() * 0.36),
+          color: rgbFromHue(hue, 86, 68),
+          hue,
+          hueShift: spec.hueShift ?? 18,
+          glow: spec.glow || false,
+          trail: spec.trail || false,
+          twinkle: Math.random() < 0.5,
+        }),
+      );
+    }
+    return pushSparks(list);
+  }
+
+  function prism(x, y) {
+    const spin = Math.random() * 360;
+    const drag = 4.2;
+    const life = 1.55;
+    makeRoom(Math.floor(460 * density()));
+    prismShell(x, y, { count: 40, scale: 0.46, drag: 2.2, life: 0.34, size: 2.2, spin, glow: true, gravity: 0, jitter: 0.04, hueShift: 8 });
+    prismShell(x, y, { count: 120, scale: 1, drag, life, size: 2.05, spin, glow: true, gravity: 8, jitter: 0.03 });
+    prismShell(x, y, { count: 84, scale: 0.68, drag: 3.4, life: 1.45, size: 1.65, spin: spin + 20, glow: false, gravity: 10, jitter: 0.08, hueShift: 16 });
+    prismShell(x, y, { count: 130, scale: 0.4, drag: 2.2, life: 1.35, size: 1.55, spin: spin + 8, glow: true, gravity: 14, jitter: 0.35, hueShift: 24 });
+    prismShell(x, y, { count: 16, scale: 1, drag, life, size: 3.25, spin: spin + 11, glow: true, trail: true, gravity: 6, jitter: 0.02, hueShift: 14 });
+    pushSparks([
+      spark({
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        g: 0,
+        drag: 0,
+        life: 0.16,
+        r: 16,
+        color: "255,252,246",
+        glow: true,
+      }),
+    ]);
+    later(150, () => {
+      makeRoom(Math.floor(64 * density()));
+      prismShell(x, y, { count: 56, scale: 0.52, drag: 3.0, life: 1.2, size: 1.95, spin: spin + 46, glow: true, gravity: 10, jitter: 0.08, hueShift: 20 });
+    });
+  }
+
   const patterns = {
     peony(x, y, palette) {
       burst({ x, y, count: 90, speed: 170, jitter: 0.45, gravity: 36, life: 1.15, drag: 1.3, palette, size: 1.8 });
@@ -360,20 +479,27 @@ export function createScene(sky, fx, ink, hooks = {}) {
   const LOVE = ["heart", "doubleHeart", "heartRing"];
 
   function explode(r) {
-    (patterns[r.kind] || patterns.peony)(r.x, r.y, r.palette);
+    if (r.kind === "prism") prism(r.x, r.y);
+    else (patterns[r.kind] || patterns.peony)(r.x, r.y, r.palette);
     onExplode({ kind: r.kind });
   }
 
   function launch(x, y, kind, user = false) {
-    const tx = Math.min(w - 18, Math.max(18, x));
-    const ty = y > h * 0.62 ? h * (0.24 + Math.random() * 0.22) : Math.max(36, Math.min(y, h - 70));
-    const startX = Math.min(w - 12, Math.max(12, tx + (Math.random() - 0.5) * 70));
+    let tx = Math.min(w - 18, Math.max(18, x));
+    let ty = y > h * 0.62 ? h * (0.24 + Math.random() * 0.22) : Math.max(36, Math.min(y, h - 70));
+    let picked = kind;
+    if (!picked) picked = Math.random() < EGG_CHANCE ? "prism" : user ? tapKind() : randomKind();
+    if (picked === "prism") {
+      tx = w * 0.5 + (tx - w * 0.5) * 0.16;
+      ty = h * (0.22 + Math.random() * 0.1);
+    }
+    const startX = Math.min(w - 12, Math.max(12, tx + (Math.random() - 0.5) * (picked === "prism" ? 40 : 70)));
     rockets.push({
       x: startX,
       y: h + 4,
       tx,
       ty,
-      kind: kind || (user ? tapKind() : randomKind()),
+      kind: picked,
       age: 0,
       user,
       palette: pick(PALETTES),
@@ -462,19 +588,23 @@ export function createScene(sky, fx, ink, hooks = {}) {
     p.y += p.vy * dt;
     p.life -= dt;
     if (p.trail && sparks.length < maxSparks() * 0.92 && Math.random() < Math.min(0.8, dt * 28)) {
-      sparks.push(
-        spark({
-          x: p.x,
-          y: p.y,
-          vx: (Math.random() - 0.5) * 10,
-          vy: 8 + Math.random() * 10,
-          g: 18,
-          drag: 1.8,
-          life: 0.32,
-          r: Math.max(0.6, p.r * 0.45),
-          color: p.color,
-        }),
-      );
+      const mote = {
+        x: p.x,
+        y: p.y,
+        vx: (Math.random() - 0.5) * 10,
+        vy: 8 + Math.random() * 10,
+        g: 18,
+        drag: 1.8,
+        life: 0.32,
+        r: Math.max(0.6, p.r * 0.45),
+        color: p.color,
+      };
+      if (p.hue != null) {
+        mote.hue = p.hue + (Math.random() - 0.5) * 18;
+        mote.hueShift = 12;
+        mote.glow = true;
+      }
+      sparks.push(spark(mote));
     }
     if (p.split && !p.didSplit && p.life < p.splitLife) {
       p.didSplit = true;
@@ -501,28 +631,67 @@ export function createScene(sky, fx, ink, hooks = {}) {
   }
 
   function stepRocket(r, dt) {
+    r.px = r.x;
+    r.py = r.y;
     r.age += dt;
     const dx = r.tx - r.x;
     const dy = r.ty - r.y;
     const dist = Math.hypot(dx, dy) || 1;
     if (dist < 14 || r.age > 2.5) return true;
-    const speed = Math.min(980, 460 + dist * 0.35);
+    const pace = r.kind === "prism" ? 0.86 : 1;
+    const speed = Math.min(980, 460 + dist * 0.35) * pace;
     r.x += (dx / dist) * speed * dt;
     r.y += (dy / dist) * speed * dt;
     if (sparks.length < maxSparks() && !quiet) {
-      sparks.push(
-        spark({
-          x: r.x,
-          y: r.y,
-          vx: (Math.random() - 0.5) * 18,
-          vy: 20 + Math.random() * 24,
-          g: 0,
-          drag: 2.4,
-          life: 0.16,
-          r: 1.05,
-          color: "255,226,180",
-        }),
-      );
+      if (r.kind === "prism") {
+        const hue = (r.age * 420) % 360;
+        sparks.push(
+          spark({
+            x: r.x,
+            y: r.y,
+            vx: (Math.random() - 0.5) * 14,
+            vy: 34 + Math.random() * 26,
+            g: 18,
+            drag: 1.35,
+            life: 0.5,
+            r: 2.35,
+            color: rgbFromHue(hue, 90, 70),
+            hue,
+            hueShift: 14,
+            glow: true,
+          }),
+        );
+        if (sparks.length < maxSparks()) {
+          sparks.push(
+            spark({
+              x: r.x,
+              y: r.y,
+              vx: (Math.random() - 0.5) * 8,
+              vy: 16,
+              g: 0,
+              drag: 2.1,
+              life: 0.18,
+              r: 1.45,
+              color: "255,252,246",
+              glow: true,
+            }),
+          );
+        }
+      } else {
+        sparks.push(
+          spark({
+            x: r.x,
+            y: r.y,
+            vx: (Math.random() - 0.5) * 18,
+            vy: 20 + Math.random() * 24,
+            g: 0,
+            drag: 2.4,
+            life: 0.16,
+            r: 1.05,
+            color: "255,226,180",
+          }),
+        );
+      }
     }
     return false;
   }
@@ -533,7 +702,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
       autoAcc += dt;
       if (autoAcc > 2.9) {
         autoAcc = 0;
-        launch(w * (0.14 + Math.random() * 0.72), h * (0.16 + Math.random() * 0.26), randomKind(), false);
+        launch(w * (0.14 + Math.random() * 0.72), h * (0.16 + Math.random() * 0.26), null, false);
       }
     }
 
@@ -687,22 +856,46 @@ export function createScene(sky, fx, ink, hooks = {}) {
     for (const p of sparks) {
       const alpha = Math.max(0, p.life / p.max);
       const flicker = p.twinkle ? 0.65 + 0.35 * Math.sin(p.life * 28) : 1;
+      const color = sparkColor(p, alpha);
       if (p.glow) {
-        fctx.fillStyle = `rgba(${p.color},${alpha * 0.16})`;
+        fctx.fillStyle = `rgba(${color},${alpha * 0.16})`;
         fctx.beginPath();
         fctx.arc(p.x, p.y, p.r * 5, 0, Math.PI * 2);
         fctx.fill();
       }
-      fctx.fillStyle = `rgba(${p.color},${alpha * flicker})`;
+      fctx.fillStyle = `rgba(${color},${alpha * flicker})`;
       fctx.beginPath();
       fctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       fctx.fill();
     }
-    fctx.fillStyle = "rgba(255,248,236,0.95)";
     for (const r of rockets) {
-      fctx.beginPath();
-      fctx.arc(r.x, r.y, 2.1, 0, Math.PI * 2);
-      fctx.fill();
+      if (r.kind === "prism") {
+        const hue = (r.age * 280) % 360;
+        const color = rgbFromHue(hue, 90, 70);
+        if (r.px != null) {
+          const dx = r.x - r.px;
+          const dy = r.y - r.py;
+          fctx.strokeStyle = `rgba(${color},0.9)`;
+          fctx.lineWidth = 3.4;
+          fctx.beginPath();
+          fctx.moveTo(r.x - dx * 5, r.y - dy * 5);
+          fctx.lineTo(r.x, r.y);
+          fctx.stroke();
+        }
+        fctx.fillStyle = `rgba(${color},0.5)`;
+        fctx.beginPath();
+        fctx.arc(r.x, r.y, 8, 0, Math.PI * 2);
+        fctx.fill();
+        fctx.fillStyle = "rgba(255,252,248,0.98)";
+        fctx.beginPath();
+        fctx.arc(r.x, r.y, 3.2, 0, Math.PI * 2);
+        fctx.fill();
+      } else {
+        fctx.fillStyle = "rgba(255,248,236,0.95)";
+        fctx.beginPath();
+        fctx.arc(r.x, r.y, 2.1, 0, Math.PI * 2);
+        fctx.fill();
+      }
     }
     fctx.globalCompositeOperation = "source-over";
   }

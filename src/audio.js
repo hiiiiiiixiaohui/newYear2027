@@ -27,6 +27,7 @@ const SOUND = {
   doubleHeart: "echo",
   heartRing: "echo",
   finale: "finale",
+  prism: "finale",
 };
 
 const MASTER_GAIN = 0.9;
@@ -210,11 +211,14 @@ export function createAudio() {
         const group = SOUND[kind] || "sharp";
         const list = CLIPS[group] || CLIPS.sharp;
         const rate = 0.94 + Math.random() * 0.12;
-        const duration = group === "long" || group === "echo" ? 2.4 : 1.5;
+        const duration = group === "long" || group === "echo" || kind === "prism" ? 2.4 : 1.5;
         const gain = group === "echo" ? 0.54 : 0.64;
         play(pick(list), 0, { rate, gain, duration });
         if (kind === "finale" || kind === "pistil" || kind === "doubleRing") {
           play(CLIPS.sharp[0], 0.1, { rate: rate * 0.96, gain: 0.38, duration: 1.2 });
+        }
+        if (kind === "prism") {
+          play(CLIPS.echo[0], 0.08, { rate: rate * 0.93, gain: 0.4, duration: 2.4 });
         }
       });
     },
