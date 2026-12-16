@@ -9,7 +9,6 @@ import {
   createLetter,
   getLetter,
   rememberLetterKey,
-  savedLetterKey,
   sendWish,
 } from "./api.js";
 import { createScene } from "./scene.js";
@@ -524,10 +523,9 @@ document.querySelector("#btn-lock").addEventListener("click", () => {
 document.querySelector("#btn-unlock").addEventListener("click", () => {
   showFormError("#unlock-error", "");
   const input = document.querySelector("#unlock-key");
-  input.value = savedLetterKey();
+  input.value = "";
   openSheet(document.querySelector("#unlock"));
   input.focus();
-  input.select();
 });
 
 document.querySelector("#btn-home").addEventListener("click", leaveLetter);
@@ -589,11 +587,13 @@ document.querySelector("#copy-key").addEventListener("click", async () => {
 document.querySelector("#unlock-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   showFormError("#unlock-error", "");
-  const key = document.querySelector("#unlock-key").value;
+  const input = document.querySelector("#unlock-key");
+  const key = input.value;
   const sheet = document.querySelector("#unlock");
   closeSheet(sheet);
   try {
     await openLetterWithKey(key);
+    input.value = "";
   } catch (error) {
     sheet.hidden = false;
     showFormError("#unlock-error", error.message || "没有打开");
