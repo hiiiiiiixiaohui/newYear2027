@@ -4,4 +4,3 @@ dist
 Thumbs.db
 *.log
 .vite
-server/data
