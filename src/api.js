@@ -1,22 +1,55 @@
 const savedId = "ny-client-id";
 const savedKey = "ny-letter-key";
+let memoryId = "";
+
+function randomId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    try {
+      return crypto.randomUUID();
+    } catch {
+      /* http on a phone is not a secure context */
+    }
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function readStorage(key) {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* private mode */
+  }
+}
 
 export function clientId() {
-  let id = localStorage.getItem(savedId);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(savedId, id);
-  }
-  return id;
+  const saved = readStorage(savedId);
+  if (saved) return saved;
+  if (!memoryId) memoryId = randomId();
+  writeStorage(savedId, memoryId);
+  return memoryId;
 }
 
 export function savedLetterKey() {
-  return localStorage.getItem(savedKey) || "";
+  return readStorage(savedKey);
 }
 
 export function rememberLetterKey(key) {
-  if (key) localStorage.setItem(savedKey, key);
-  else localStorage.removeItem(savedKey);
+  writeStorage(savedKey, key || "");
 }
 
 export function hueFromId(id) {
@@ -93,7 +126,12 @@ export async function connectLive(key, onWish) {
       : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/live?key=${key}`,
   );
   socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
     if (message.type === "wish" && message.wish) onWish(message.wish);
     if (message.type === "hello" && Array.isArray(message.wishes)) {
       for (const wish of message.wishes) onWish(wish, true);
@@ -102,20 +140,33 @@ export async function connectLive(key, onWish) {
   return socket;
 }
 
-export function compressImage(file) {
+function drawCompressed(source) {
+  const width = source.width || source.naturalWidth || 0;
+  const height = source.height || source.naturalHeight || 0;
+  if (!width || !height) throw new Error("这张图打不开");
+  const scale = Math.min(1, 1600 / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d");
+  if (!context) throw new Error("这张图打不开");
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  if (typeof source.close === "function") source.close();
+  const data = canvas.toDataURL("image/jpeg", 0.82);
+  canvas.width = 0;
+  canvas.height = 0;
+  return data;
+}
+
+function decodeWithImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const image = new Image();
     image.onload = () => {
-      const maxEdge = 1600;
-      const scale = Math.min(1, maxEdge / Math.max(image.width, image.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext("2d");
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
       URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL("image/jpeg", 0.82));
+      resolve(image);
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
@@ -123,4 +174,31 @@ export function compressImage(file) {
     };
     image.src = url;
   });
+}
+
+async function decodeImage(file) {
+  if (typeof createImageBitmap === "function") {
+    try {
+      return await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      try {
+        return await createImageBitmap(file);
+      } catch {
+        /* Image element understands more formats on older phones */
+      }
+    }
+  }
+  return decodeWithImage(file);
+}
+
+export async function compressImage(file) {
+  if (!file) throw new Error("请选择一张图片");
+  if (file.size > 20 * 1024 * 1024) throw new Error("这张图太大了，换一张小一些的");
+  if (file.type && !file.type.startsWith("image/")) throw new Error("请选择一张图片");
+  try {
+    return drawCompressed(await decodeImage(file));
+  } catch (error) {
+    if (error instanceof Error && error.message) throw error;
+    throw new Error("这张图打不开");
+  }
 }

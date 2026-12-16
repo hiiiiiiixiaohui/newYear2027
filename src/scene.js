@@ -37,14 +37,22 @@ export function createScene(sky, fx, ink, hooks = {}) {
   const queue = [];
   let raf = 0;
   let last = performance.now();
+  let dprApplied = 0;
+  let resizeTimer = 0;
+
+  function tightDevice() {
+    return navigator.connection?.saveData || (navigator.deviceMemory && navigator.deviceMemory <= 2);
+  }
 
   function density() {
     if (quiet) return 0.38;
-    return w < 760 ? 0.62 : 1;
+    const base = w < 760 ? 0.62 : 1;
+    return tightDevice() ? base * 0.72 : base;
   }
 
   function maxSparks() {
-    return w < 760 ? 820 : 1500;
+    const cap = w < 760 ? 820 : 1500;
+    return tightDevice() ? Math.round(cap * 0.65) : cap;
   }
 
   function later(ms, fn) {
@@ -60,24 +68,52 @@ export function createScene(sky, fx, ink, hooks = {}) {
     }
   }
 
-  function resize() {
-    w = window.innerWidth;
-    h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, w < 760 ? 1.5 : 1.85);
+  function viewportBox() {
+    const vv = window.visualViewport;
+    return {
+      w: Math.max(1, Math.round(vv ? vv.width : window.innerWidth)),
+      h: Math.max(1, Math.round(vv ? vv.height : window.innerHeight)),
+    };
+  }
+
+  function commitSize(box) {
+    const cap = box.w < 760 ? (tightDevice() ? 1.15 : 1.5) : tightDevice() ? 1.35 : 1.85;
+    const dpr = Math.min(window.devicePixelRatio || 1, cap);
+    w = box.w;
+    h = box.h;
+    dprApplied = dpr;
     for (const [canvas, ctx] of [
       [sky, sctx],
       [fx, fctx],
       [ink, ictx],
     ]) {
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
+      canvas.width = Math.floor(box.w * dpr);
+      canvas.height = Math.floor(box.h * dpr);
+      canvas.style.width = `${box.w}px`;
+      canvas.style.height = `${box.h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     makeStars();
     makeCity();
     makeDust();
+  }
+
+  function resize() {
+    const box = viewportBox();
+    for (const canvas of [sky, fx, ink]) {
+      canvas.style.width = `${box.w}px`;
+      canvas.style.height = `${box.h}px`;
+    }
+    const cap = box.w < 760 ? (tightDevice() ? 1.15 : 1.5) : tightDevice() ? 1.35 : 1.85;
+    const dpr = Math.min(window.devicePixelRatio || 1, cap);
+    const jump = stars.length === 0 || Math.abs(box.w - w) > 80 || Math.abs(box.h - h) > 140 || Math.abs(dpr - dprApplied) > 0.01;
+    window.clearTimeout(resizeTimer);
+    if (jump) {
+      commitSize(box);
+      return;
+    }
+    if (box.w === w && box.h === h) return;
+    resizeTimer = window.setTimeout(() => commitSize(viewportBox()), 120);
   }
 
   function makeStars() {
@@ -140,12 +176,13 @@ export function createScene(sky, fx, ink, hooks = {}) {
     return slice;
   }
 
-  function burst({ x, y, count, speed, jitter = 0.35, gravity, life, drag, palette, size, glow = false }) {
+  function burst({ x, y, count, speed, jitter = 0.35, gravity, life, drag, palette, size, glow = false, trail = false, split = false }) {
     const list = [];
-    const n = Math.max(8, Math.floor(count * density()));
+    const n = Math.max(6, Math.floor(count * density()));
     for (let i = 0; i < n; i++) {
       const angle = Math.random() * Math.PI * 2;
       const v = speed * (1 - jitter + Math.random() * jitter * 2);
+      const span = life * (0.72 + Math.random() * 0.45);
       list.push(
         spark({
           x,
@@ -154,10 +191,13 @@ export function createScene(sky, fx, ink, hooks = {}) {
           vy: Math.sin(angle) * v,
           g: gravity,
           drag,
-          life: life * (0.72 + Math.random() * 0.45),
+          life: span,
           r: size * (0.55 + Math.random() * 0.9),
           color: palette[i % palette.length],
           glow,
+          trail,
+          split,
+          splitLife: span * 0.46,
           twinkle: Math.random() < 0.35,
         }),
       );
@@ -165,9 +205,8 @@ export function createScene(sky, fx, ink, hooks = {}) {
     return pushSparks(list);
   }
 
-  function ring(x, y, palette) {
+  function ring(x, y, palette, speed = 150, gravity = 14) {
     const n = Math.max(18, Math.floor(72 * density()));
-    const speed = 150;
     const list = [];
     for (let i = 0; i < n; i++) {
       const angle = (i / n) * Math.PI * 2;
@@ -177,7 +216,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
-          g: 14,
+          g: gravity,
           drag: 0.55,
           life: 1.25 + Math.random() * 0.3,
           r: 1.5,
@@ -189,9 +228,8 @@ export function createScene(sky, fx, ink, hooks = {}) {
     pushSparks(list);
   }
 
-  function spawnHeart(x, y) {
-    const n = Math.max(36, Math.floor(150 * density()));
-    const scale = Math.min(w * 0.2, 120) / 16;
+  function spawnHeart(x, y, scale = Math.min(w * 0.16, 92) / 16) {
+    const n = Math.max(28, Math.floor(110 * density()));
     const list = [];
     for (let i = 0; i < n; i++) {
       const t = (i / n) * Math.PI * 2;
@@ -230,47 +268,99 @@ export function createScene(sky, fx, ink, hooks = {}) {
     ]);
   }
 
-  function explode(r) {
-    const { x, y, palette } = r;
-    if (r.kind === "heart") spawnHeart(x, y);
-    else if (r.kind === "willow") {
-      burst({ x, y, count: 64, speed: 92, jitter: 0.5, gravity: 150, life: 2.15, drag: 0.35, palette: GOLD, size: 1.55 });
-    } else if (r.kind === "ring") ring(x, y, palette);
-    else if (r.kind === "chrys") {
-      burst({ x, y, count: 130, speed: 270, jitter: 0.2, gravity: 10, life: 1.05, drag: 0.85, palette, size: 1.15 });
-    } else {
-      const made = burst({
-        x,
-        y,
-        count: 96,
-        speed: 168,
-        jitter: 0.5,
-        gravity: 32,
-        life: 1.35,
-        drag: 1.15,
-        palette,
-        size: 1.7,
-      });
-      for (let i = 0; i < 4; i++) {
-        const seed = made[Math.floor(Math.random() * made.length)];
-        if (!seed) continue;
-        later(240 + Math.random() * 260, () => {
-          if (seed.life <= 0) return;
-          burst({
-            x: seed.x,
-            y: seed.y,
-            count: 8,
-            speed: 46,
-            jitter: 0.4,
-            gravity: 22,
-            life: 0.42,
-            drag: 1.2,
-            palette: ["255,255,245", "255,226,186"],
-            size: 1.2,
-          });
-        });
-      }
+  function spawnArc(x, y, count, { from, to, speed, gravity, life, drag, palette, size, trail }) {
+    const list = [];
+    for (let i = 0; i < count; i++) {
+      const angle = from + ((to - from) * i) / Math.max(1, count - 1);
+      list.push(
+        spark({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          g: gravity,
+          drag,
+          life,
+          r: size,
+          color: palette[i % palette.length],
+          trail,
+          glow: true,
+        }),
+      );
     }
+    pushSparks(list);
+  }
+
+  const patterns = {
+    peony(x, y, palette) {
+      burst({ x, y, count: 90, speed: 170, jitter: 0.45, gravity: 36, life: 1.15, drag: 1.3, palette, size: 1.8 });
+    },
+    chrys(x, y, palette) {
+      burst({ x, y, count: 110, speed: 210, jitter: 0.25, gravity: 22, life: 1.35, drag: 0.55, palette, size: 1.25, trail: true });
+    },
+    dahlia(x, y, palette) {
+      burst({ x, y, count: 26, speed: 240, jitter: 0.15, gravity: 28, life: 1.45, drag: 0.4, palette, size: 3.1, glow: true });
+    },
+    willow(x, y) {
+      burst({ x, y, count: 70, speed: 80, jitter: 0.45, gravity: 70, life: 2.5, drag: 0.25, palette: GOLD, size: 1.45, trail: true });
+    },
+    palm(x, y) {
+      spawnArc(x, y, 9, { from: -Math.PI * 0.95, to: -Math.PI * 0.05, speed: 120, gravity: 78, life: 2.3, drag: 0.3, palette: GOLD, size: 2.5, trail: true });
+    },
+    kamuro(x, y) {
+      burst({ x, y, count: 140, speed: 60, jitter: 0.5, gravity: 28, life: 3.1, drag: 0.45, palette: GOLD, size: 1.15, trail: true, glow: true });
+    },
+    brocade(x, y, palette) {
+      burst({ x, y, count: 100, speed: 130, jitter: 0.35, gravity: 34, life: 2.2, drag: 0.4, palette, size: 1.35, trail: true, glow: true });
+    },
+    horsetail(x, y) {
+      burst({ x, y, count: 80, speed: 36, jitter: 0.8, gravity: 110, life: 2.4, drag: 0.2, palette: GOLD, size: 1.3, trail: true });
+    },
+    ring(x, y, palette) {
+      ring(x, y, palette);
+    },
+    doubleRing(x, y, palette) {
+      ring(x, y, palette, 120, 10);
+      later(180, () => ring(x, y, HEART, 190, 12));
+    },
+    pistil(x, y, palette) {
+      burst({ x, y, count: 80, speed: 190, jitter: 0.3, gravity: 30, life: 1.25, drag: 0.8, palette, size: 1.5 });
+      later(160, () => burst({ x, y, count: 36, speed: 70, jitter: 0.2, gravity: 18, life: 1.1, drag: 0.6, palette: HEART, size: 2, glow: true }));
+    },
+    crossette(x, y, palette) {
+      burst({ x, y, count: 16, speed: 160, jitter: 0.08, gravity: 24, life: 1.35, drag: 0.35, palette, size: 2.2, glow: true, split: true });
+    },
+    spider(x, y, palette) {
+      burst({ x, y, count: 18, speed: 320, jitter: 0.05, gravity: 8, life: 0.72, drag: 0.15, palette, size: 1.5, trail: true });
+    },
+    crown(x, y, palette) {
+      spawnArc(x, y, 36, { from: -Math.PI, to: 0, speed: 150, gravity: 90, life: 2, drag: 0.35, palette, size: 1.6, trail: true });
+    },
+    coconut(x, y) {
+      spawnArc(x, y, 6, { from: -Math.PI * 0.85, to: -Math.PI * 0.15, speed: 70, gravity: 140, life: 2.2, drag: 0.2, palette: ["255,244,220", "232,196,122"], size: 2.8, trail: true });
+    },
+    heart(x, y) {
+      spawnHeart(x, y);
+    },
+    doubleHeart(x, y) {
+      const gap = Math.min(78, w * 0.09);
+      spawnHeart(x - gap, y, Math.min(w * 0.1, 58) / 16);
+      spawnHeart(x + gap, y, Math.min(w * 0.1, 58) / 16);
+    },
+    heartRing(x, y) {
+      const radius = Math.min(96, w * 0.11);
+      for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * Math.PI * 2 - Math.PI / 2;
+        spawnHeart(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 2.3);
+      }
+    },
+  };
+
+  const KINDS = Object.keys(patterns);
+  const LOVE = ["heart", "doubleHeart", "heartRing"];
+
+  function explode(r) {
+    (patterns[r.kind] || patterns.peony)(r.x, r.y, r.palette);
     onExplode({ kind: r.kind });
   }
 
@@ -291,26 +381,23 @@ export function createScene(sky, fx, ink, hooks = {}) {
     onLaunch({ user });
   }
 
+  function pickKind(list) {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
   function tapKind() {
-    const roll = Math.random();
-    if (roll < 0.42) return "peony";
-    if (roll < 0.7) return "chrys";
-    if (roll < 0.86) return "ring";
-    return "willow";
+    return pickKind(KINDS);
   }
 
   function randomKind() {
-    const roll = Math.random();
-    if (roll < 0.4) return "peony";
-    if (roll < 0.62) return "chrys";
-    if (roll < 0.78) return "willow";
-    if (roll < 0.9) return "ring";
-    return "heart";
+    return pickKind(KINDS);
   }
 
   function heartAt(x, y) {
-    spawnHeart(x, y);
-    onExplode({ kind: "heart" });
+    const kind = pickKind(LOVE);
+    const tx = x == null ? w * (0.16 + Math.random() * 0.68) : x;
+    const ty = y == null ? h * (0.12 + Math.random() * 0.3) : y;
+    launch(tx, ty, kind, true);
   }
 
   function makeHalo(x, y) {
@@ -374,6 +461,42 @@ export function createScene(sky, fx, ink, hooks = {}) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.life -= dt;
+    if (p.trail && sparks.length < maxSparks() * 0.92 && Math.random() < Math.min(0.8, dt * 28)) {
+      sparks.push(
+        spark({
+          x: p.x,
+          y: p.y,
+          vx: (Math.random() - 0.5) * 10,
+          vy: 8 + Math.random() * 10,
+          g: 18,
+          drag: 1.8,
+          life: 0.32,
+          r: Math.max(0.6, p.r * 0.45),
+          color: p.color,
+        }),
+      );
+    }
+    if (p.split && !p.didSplit && p.life < p.splitLife) {
+      p.didSplit = true;
+      const angle = Math.atan2(p.vy, p.vx);
+      for (let arm = 0; arm < 4; arm++) {
+        const a = angle + (arm * Math.PI) / 2;
+        sparks.push(
+          spark({
+            x: p.x,
+            y: p.y,
+            vx: Math.cos(a) * 110,
+            vy: Math.sin(a) * 110,
+            g: 28,
+            drag: 0.7,
+            life: 0.55,
+            r: 1.5,
+            color: p.color,
+            glow: true,
+          }),
+        );
+      }
+    }
     return p.life > 0;
   }
 
