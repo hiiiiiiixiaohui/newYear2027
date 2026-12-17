@@ -64,34 +64,15 @@ export function absoluteUrl(path) {
   return `${apiOrigin()}${path}`;
 }
 
-let configuredOrigin = "";
-let configReady = null;
-
-function loadConfig() {
-  if (!configReady) {
-    configReady = fetch(`${import.meta.env.BASE_URL}config.json`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : {}))
-      .then((data) => {
-        configuredOrigin = String(data.api || "").replace(/\/$/, "");
-      })
-      .catch(() => {
-        configuredOrigin = "";
-      });
-  }
-  return configReady;
-}
-
 function apiOrigin() {
-  if (configuredOrigin) return configuredOrigin;
-  const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
-  if (local && (location.port === "5173" || location.port === "4173")) {
-    return "http://127.0.0.1:8080";
+  const value = String(import.meta.env.VITE_API_BASE || "").trim().replace(/\/$/, "");
+  if (!value) {
+    throw new Error("缺少 VITE_API_BASE：构建时没有注入接口地址");
   }
-  return "";
+  return value;
 }
 
 async function request(path, options) {
-  await loadConfig();
   const response = await fetch(`${apiOrigin()}${path}`, {
     headers: { "content-type": "application/json" },
     ...options,
@@ -117,14 +98,8 @@ export function sendWish(key, text) {
 }
 
 export async function connectLive(key, onWish) {
-  await loadConfig();
   const origin = apiOrigin();
-  if (!origin) return null;
-  const socket = new WebSocket(
-    origin
-      ? `${origin.replace(/^http/, "ws")}/api/live?key=${key}`
-      : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/live?key=${key}`,
-  );
+  const socket = new WebSocket(`${origin.replace(/^http/, "ws")}/api/live?key=${key}`);
   socket.addEventListener("message", (event) => {
     let message;
     try {
