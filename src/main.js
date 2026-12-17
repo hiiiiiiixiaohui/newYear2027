@@ -721,11 +721,54 @@ document.querySelector("#wish-form").addEventListener("submit", (event) => {
   input.value = "";
 });
 
-soundBtn.addEventListener("click", () => {
-  const on = audio.toggle();
-  soundBtn.setAttribute("aria-pressed", String(on));
-  soundBtn.setAttribute("aria-label", on ? "关闭声音" : "打开声音");
-});
+{
+  let lastUnlock = 0;
+  let soundPressed = false;
+  const recentUnlock = () => lastUnlock && performance.now() - lastUnlock < 700;
+  const paintSound = (on) => {
+    soundBtn.setAttribute("aria-pressed", String(on));
+    soundBtn.setAttribute("aria-label", on ? "关闭声音" : "打开声音");
+  };
+  const unlockSound = () => {
+    lastUnlock = performance.now();
+    paintSound(audio.toggle());
+  };
+  soundBtn.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    soundPressed = true;
+  });
+  soundBtn.addEventListener("pointerup", (event) => {
+    if (!soundPressed) return;
+    soundPressed = false;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (recentUnlock()) {
+      audio.resume();
+      return;
+    }
+    unlockSound();
+  });
+  soundBtn.addEventListener("touchend", () => {
+    if (recentUnlock()) {
+      audio.resume();
+      return;
+    }
+    unlockSound();
+  });
+  soundBtn.addEventListener("click", () => {
+    if (recentUnlock()) {
+      audio.resume();
+      return;
+    }
+    unlockSound();
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (soundBtn.contains(event.target)) return;
+    soundPressed = false;
+  });
+  window.addEventListener("pointercancel", () => {
+    soundPressed = false;
+  });
+}
 
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

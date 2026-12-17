@@ -245,6 +245,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
           trail,
           split,
           splitLife: span * 0.46,
+          splitShell: split ? currentShell : 0,
           twinkle: Math.random() < 0.35,
         }),
       );
@@ -354,10 +355,16 @@ export function createScene(sky, fx, ink, hooks = {}) {
     sparks.splice(0, Math.min(overflow, sparks.length));
   }
 
+  function noteCrack(shell) {
+    if (!shell || shell.cracks >= 3) return;
+    shell.cracks += 1;
+    onBloom();
+  }
+
   function openShell(kind) {
     const id = ++shellSeq;
     currentShell = id;
-    shells.set(id, { left: kind === "prism" ? 8 : 5, voiced: false });
+    shells.set(id, { left: kind === "prism" ? 8 : 5, cracks: 0 });
     later(5600, () => shells.delete(id));
   }
 
@@ -428,11 +435,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
         bloomLive = Math.max(0, bloomLive - 1);
       });
       group.p.life = Math.min(group.p.life, 0.06);
-      const shell = shells.get(group.p.bloomShell);
-      if (shell && !shell.voiced) {
-        shell.voiced = true;
-        onBloom();
-      }
+      noteCrack(shells.get(group.p.bloomShell));
     }
   }
 
@@ -747,6 +750,7 @@ export function createScene(sky, fx, ink, hooks = {}) {
     }
     if (p.split && !p.didSplit && p.life < p.splitLife) {
       p.didSplit = true;
+      noteCrack(shells.get(p.splitShell));
       const angle = Math.atan2(p.vy, p.vx);
       for (let arm = 0; arm < 4; arm++) {
         const a = angle + (arm * Math.PI) / 2;
