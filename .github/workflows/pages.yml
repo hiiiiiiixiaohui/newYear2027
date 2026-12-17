@@ -17,6 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    environment: github-pages
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,7 +30,7 @@ jobs:
         run: npm ci
       - name: Build
         env:
-          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
+          VITE_API_BASE: ${{ vars.VITE_API_BASE || vars.API_BASE || secrets.VITE_API_BASE || secrets.API_BASE }}
         run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
